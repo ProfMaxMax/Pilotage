@@ -457,14 +457,26 @@
       h += `<div class="col ${d === t ? 'today' : ''} ${off ? 'offday' : ''}" style="height:${H}px">`;
       for (let m = lo + 60; m < hi; m += 60) h += `<i class="hl" style="top:${(m - lo) * PPM}px"></i>`;
       // créneaux simultanés (ex. AP Q1 / Q2 n'existent pas la même semaine, mais deux cours ponctuels oui) : côte à côte
-      const bs = blocks[i];
-      bs.forEach((b, j) => {
-        const top = (toMin(b.start) - lo) * PPM, ht = Math.max(28, (toMin(b.end) - toMin(b.start)) * PPM - 2);
-        const lane = bs.filter((x, k) => k < j && toMin(x.end) > toMin(b.start) && toMin(x.start) < toMin(b.end)).length;
-        const lanes = 1 + bs.filter((x, k) => k !== j && toMin(x.end) > toMin(b.start) && toMin(x.start) < toMin(b.end)).length;
-        const side = lanes > 1 ? `left:calc(${(lane / lanes) * 100}% + 2px);right:auto;width:calc(${100 / lanes}% - 4px);` : '';
-        h += blockHtml(b, true, `top:${top}px;height:${ht}px;${side}`);
-      });
+      // Colonnes : les cours qui se chevauchent (même en chaîne) forment un groupe ; chaque cours prend
+      // la première colonne libre, et tout le groupe partage la largeur en parts égales.
+      const bs = blocks[i].map(b => ({ b, s: toMin(b.start), e: toMin(b.end) })).sort((x, y) => x.s - y.s || x.e - y.e);
+      let cluster = [], colEnds = [], clusterEnd = -1;
+      const flush = () => {
+        const lanes = colEnds.length;
+        for (const it of cluster) {
+          const top = (it.s - lo) * PPM, ht = Math.max(28, (it.e - it.s) * PPM - 2);
+          const side = lanes > 1 ? `left:calc(${(it.lane / lanes) * 100}% + 2px);right:auto;width:calc(${100 / lanes}% - 4px);` : '';
+          h += blockHtml(it.b, true, `top:${top}px;height:${ht}px;${side}`);
+        }
+        cluster = []; colEnds = []; clusterEnd = -1;
+      };
+      for (const it of bs) {
+        if (cluster.length && it.s >= clusterEnd) flush();
+        let lane = colEnds.findIndex(e => e <= it.s);
+        if (lane < 0) { lane = colEnds.length; colEnds.push(it.e); } else colEnds[lane] = it.e;
+        it.lane = lane; cluster.push(it); clusterEnd = Math.max(clusterEnd, it.e);
+      }
+      flush();
       h += `</div>`;
     });
     return h + `</div>`;
@@ -569,7 +581,7 @@
     }
     const bands = S.holidays.filter(v => v.end >= a && v.start <= b)
       .map(v => `<i class="band" style="left:${x(v.start)}%;width:${w(v.start, v.end)}%" title="${esc(v.label)}"></i>`).join('');
-    const globalEv = S.events.filter(ev => !ev.classIds.length && ev.noClass)
+    const globalEv = S.events.filter(ev => !ev.classIds.length && !ev.slotIds && ev.noClass)
       .map(ev => `<i class="band ev" style="left:${x(ev.start)}%;width:${w(ev.start, ev.end)}%" title="${esc(ev.label)}"></i>`).join('');
     const t = today();
     const todayLine = t >= a && t <= b ? `<i class="tline" style="left:${x(t)}%"></i>` : '';
@@ -945,8 +957,23 @@ Séquence 2 – Statistiques
     if (UI.progSub === 'heures') return h + renderHours();
     if (!classById(UI.progClass)) UI.progClass = S.classes[0] && S.classes[0].id;
     const c = classById(UI.progClass); if (!c) return h;
-    h += classChips(c.id, 'progClass');
+    if (!isSplit(c.id)) UI.progSubj = null; else if (!UI.progSubj) UI.progSubj = 'maths';
+    h += progChips(c.id);
     return h + (UI.progSub === 'initiale' ? renderInitial(c) : renderEffective(c));
+  }
+  /* Classes qui ont des maths ET de la physique-chimie (CAP) : un onglet par matière dans la progression */
+  const subjOf = q => (q.subject === 'Physique-chimie' ? 'pc' : 'maths');
+  const isSplit = cid => { const s = new Set(S.sequences.filter(q => q.classId === cid).map(subjOf)); return s.size > 1; };
+  const SUBJ = { maths: 'Maths', pc: 'Physique-chimie' };
+  // Séquences de la classe montrées dans l'onglet en cours (toutes si la classe n'est pas partagée)
+  const progSeqs = cid => E.orderedSequences(cid).filter(q => !UI.progSubj || !isSplit(cid) || subjOf(q) === UI.progSubj);
+  function progChips(cur) {
+    const items = [];
+    for (const c of S.classes) {
+      if (isSplit(c.id)) for (const sj of ['maths', 'pc']) items.push({ c, sj, on: c.id === cur && UI.progSubj === sj, label: `${c.short} ${SUBJ[sj]}` });
+      else items.push({ c, sj: '', on: c.id === cur, label: c.short });
+    }
+    return `<div class="chips">${items.map(x => `<button class="chip ${x.on ? 'on' : ''}" style="--cc:${classColor(x.c.id)}" data-a="progClass" data-id="${x.c.id}" data-subj="${x.sj}">${esc(x.label)}</button>`).join('')}</div>`;
   }
 
   /* Heures de l'année par classe (et par groupe) : cours de maths, AP, co-intervention.
@@ -1101,7 +1128,7 @@ Séquence 2 – Statistiques
     const f = d => fmt(d, { day: 'numeric', month: 'long', year: 'numeric' });
     const r = (s, e) => s === e ? f(s) : `du ${f(s)} au ${f(e)}`;
     const groups = st.tracks ? ` Par groupe : ${st.tracks.map(t => `${t.group} ${t.capacity} h`).join(', ')}.` : '';
-    const evs = S.events.filter(ev => !ev.classIds.length || ev.classIds.includes(c.id))
+    const evs = S.events.filter(ev => (!ev.classIds.length && !ev.slotIds) || ev.classIds.includes(c.id))
       .map(ev => `- ${EVENT_TYPES[ev.type]}${ev.label && ev.label !== EVENT_TYPES[ev.type] ? ' – ' + ev.label : ''}${ev.noClass ? '' : ' (cours maintenus)'} : ${r(ev.start, ev.end)}`);
     return {
       entete: head(c),
@@ -1138,9 +1165,15 @@ Séquence 2 – Statistiques
       return { title: q.title, hours: q.hours || seances.length, declared: q.hours, seances, start: ds[0] || null, end: ds[ds.length - 1] || null, missing: seances.some(s => !s.date) };
     });
   }
-  function initialTable(seqs, capacity) {
+  function initialTable(seqs, capacity, subj) {
     const hours = seqs.reduce((n, q) => n + q.seances.length, 0);
     const margin = capacity - hours;
+    // Une seule matière (CAP) : les heures disponibles sont communes aux maths et à la PC, la marge se lit sur la classe entière
+    if (subj) return `<div class="tiles">${tile(hours + ' h', `heures de ${SUBJ[subj].toLowerCase()}`)}${tile(seqs.length, 'séquences')}</div>
+      <p class="small muted">Les heures de la classe servent aux maths et à la physique-chimie : la marge de l'année est dans « Progression effective ».</p>
+      <div class="tablewrap"><table class="tbl"><thead><tr><th>Séq.</th><th>Titre</th><th>Heures</th><th>Début prévu</th><th>Fin prévue</th></tr></thead><tbody>
+      ${seqs.map((q, i) => `<tr><td>${i + 1}</td><td>${esc(q.title)}</td><td>${q.seances.length}</td><td>${q.start ? esc(fmt(q.start)) : '—'}</td><td>${q.end ? esc(fmt(q.end)) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>`;
     return `<div class="tiles">${tile(capacity + ' h', 'heures disponibles')}${tile(hours + ' h', 'heures des séquences')}${tile((margin > 0 ? '+' : '') + margin + ' h', 'marge sur l\'année', margin < 0 ? 'bad' : '')}${tile(seqs.length, 'séquences')}</div>
       ${margin < 0 ? `<div class="banner bad">La progression dépasse les heures disponibles de ${-margin} h : les dernières séances ne tiennent pas dans l'année.</div>` : ''}
       <div class="tablewrap"><table class="tbl"><thead><tr><th>Séq.</th><th>Titre</th><th>Heures</th><th>Début prévu</th><th>Fin prévue</th></tr></thead><tbody>
@@ -1161,7 +1194,7 @@ Séquence 2 – Statistiques
     if (ini && !UI.iniReimport) {
       return `<section class="card"><h2>Progression initiale — ${esc(c.short)} <span class="tag">figée le ${esc(fmt(ini.importedAt))}</span></h2>
         <p class="small muted">Référence de l'année${ini.source ? ` (fichier ${esc(ini.source)})` : ''} : elle ne change pas quand vous validez ou déplacez des séances. Pour la modifier, travaillez dans la conversation Claude puis réimportez.</p>
-        ${initialTable(ini.sequences, ini.capacity)}
+        ${UI.progSubj ? initialTable(ini.sequences.filter(x => progSeqs(c.id).some(q => norm(q.title) === norm(x.title))), 0, UI.progSubj) : initialTable(ini.sequences, ini.capacity)}
         <details class="edit"><summary>Texte importé</summary><pre class="ex">${esc(ini.text)}</pre></details>
         ${promptRow}
         <div class="row"><button class="ghost" data-a="iniReimport">Réimporter une nouvelle version</button>
@@ -1374,12 +1407,13 @@ Séquence 2 – Statistiques
     h += reorgHtml(c, k);
     h += pastJournal(c);
     h = unplacedCard(c.id) + h;
-    const seqs = E.orderedSequences(c.id);
+    const all = E.orderedSequences(c.id), seqs = progSeqs(c.id);
+    if (UI.progSubj) h += `<h3>${esc(c.short)} — ${SUBJ[UI.progSubj]} : ${seqs.length} séquences, ${seqs.reduce((n, q) => n + E.orderedSeancesOf(q.id).length, 0)} séances</h3>`;
     if (!seqs.length) h += `<div class="empty">Aucune séance pour cette classe.</div>`;
     seqs.forEach((q, i) => {
       const ss = E.orderedSeancesOf(q.id);
       const done = ss.filter(s => E.seanceStatus(s) === 'realisee').length;
-      const sp = E.sequenceSpan(q.id), iq = ini && ini.sequences[i];
+      const sp = E.sequenceSpan(q.id), iq = ini && ini.sequences[all.indexOf(q)];
       h += `<section class="card seq" style="--cc:${classColor(c.id)}"><div class="seqh"><h2>Séquence ${i + 1} – ${esc(q.title)}</h2><span class="muted small">${done} / ${ss.length}</span></div>
         <p class="small muted">Effectif : ${esc(span(sp.start, sp.end))}${iq ? ` · Prévu : ${esc(span(iq.start, iq.end))}` : ''}</p>
         <ol class="slist">${ss.map(seanceItem).join('')}</ol>
@@ -1533,7 +1567,7 @@ Mardi | 8h00-9h50 | Co-intervention | CAP1 Mét + CAP1 Peint | - | Q1 | - | Zabe
       <div class="cols2"><div><h3>Vacances zone ${esc(st.zone)} ${esc(st.holidaysYear || '')}</h3><ul class="plain">${S.holidays.map(x => `<li>${esc(x.label)} : ${esc(fmt(x.start))}${x.end !== x.start ? ' → ' + esc(fmt(x.end)) : ''}</li>`).join('')}</ul></div>
       <div><h3>Jours fériés</h3><ul class="plain">${feries.map(([d, l]) => `<li>${esc(l)} : ${esc(fmt(d))}</li>`).join('')}</ul></div></div>
       <h3>PFMP, examens, journées sans cours</h3>
-      ${S.events.length ? `<ul class="plain">${S.events.slice().sort((a, b) => a.start.localeCompare(b.start)).map(ev => `<li><span class="tag ev-${ev.type}">${esc(EVENT_TYPES[ev.type])}</span> ${esc(ev.label)} · ${esc(fmt(ev.start))}${ev.end !== ev.start ? ' → ' + esc(fmt(ev.end)) : ''}${esc(evWhen(ev))} · ${ev.classIds.length ? esc(ev.classIds.map(id => classById(id)?.short).filter(Boolean).join(', ')) : 'toutes les classes'}${ev.noClass ? ' · pas de cours' : ''}
+      ${S.events.length ? `<ul class="plain">${S.events.slice().sort((a, b) => a.start.localeCompare(b.start)).map(ev => `<li><span class="tag ev-${ev.type}">${esc(EVENT_TYPES[ev.type])}</span> ${esc(ev.label)} · ${esc(fmt(ev.start))}${ev.end !== ev.start ? ' → ' + esc(fmt(ev.end)) : ''}${esc(evWhen(ev))} · ${ev.classIds.length ? esc(ev.classIds.map(id => classById(id)?.short).filter(Boolean).join(', ')) : ev.slotIds ? esc(ev.slotIds.map(id => (S.slots.find(s => s.id === id) || {}).classLabel).filter(Boolean).join(', ') || 'un créneau') : 'toutes les classes'}${ev.noClass ? ' · pas de cours' : ''}
         <button class="icon" data-a="eventForm" data-id="${ev.id}" aria-label="Modifier">✎</button><button class="icon" data-a="delEvent" data-id="${ev.id}" aria-label="Supprimer">🗑</button></li>`).join('')}</ul>` : '<p class="muted small">Aucun.</p>'}
       <button class="ghost" data-a="eventForm">＋ Ajouter</button></section>`;
 
@@ -1935,7 +1969,7 @@ Mardi | 8h00-9h50 | Co-intervention | CAP1 Mét + CAP1 Peint | - | Q1 | - | Zabe
     },
     signOut: async () => { if (!confirm('Se déconnecter ? Les données restent sur cet appareil.')) return; await SY.signOut(); drawModal(); },
     makeUp: t => openModal(slotForm(null, true, { classIds: [t.dataset.cls], type: t.dataset.type || 'cours', start: t.dataset.s, end: t.dataset.e, date: today(), makeUpFor: t.dataset.h })),
-    progClassEff: t => { UI.progSub = 'effective'; UI.progClass = t.dataset.id; render(); scrollTo(0, 0); },
+    progClassEff: t => { UI.progSub = 'effective'; UI.progClass = t.dataset.id; UI.progSubj = null; render(); scrollTo(0, 0); },
     reorgFor: t => { const c = classById(t.dataset.id); closeModal(); UI.tab = 'progression'; UI.progSub = 'effective'; UI.progClass = c.id; UI.reorg = { classId: c.id, ...reorgCandidates(c, E.compare(c.id)) }; render(); },
     switchWeek: () => { const cur = E.weekType(UI.date); let d = addDays(mondayOf(UI.date), 7); for (let i = 0; i < 12 && E.weekType(d) === cur; i++) d = addDays(d, 7); UI.date = d; render(); },
     forceWeek: () => openModal(forceWeekModal),
@@ -1983,7 +2017,7 @@ Mardi | 8h00-9h50 | Co-intervention | CAP1 Mét + CAP1 Peint | - | Q1 | - | Zabe
 
     openSeance: t => { const s = seanceById(t.dataset.id); if (!s) return; const q = seqById(s.sequenceId); UI.libClass = q.classId; if (UI.tab === 'agenda') UI.tab = 'bibliotheque'; render(); openModal(seanceModal(s.id)); },
     libClass: t => { UI.libClass = t.dataset.id; render(); },
-    progClass: t => { UI.progClass = t.dataset.id; if (UI.iniPreview && UI.iniPreview.kind === 'text') UI.iniPreview = null; render(); },
+    progClass: t => { UI.progClass = t.dataset.id; UI.progSubj = t.dataset.subj || null; if (UI.iniPreview && UI.iniPreview.kind === 'text') UI.iniPreview = null; render(); },
     progSub: t => { UI.progSub = t.dataset.v; render(); },
     addSeq: () => {
       const title = prompt('Titre de la séquence :'); if (!title || !title.trim()) return;

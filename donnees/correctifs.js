@@ -747,4 +747,13 @@ window.PATCHES = [{
     }
     return true;
   },
+}, {
+  id: '2026-12-02-p',
+  label: 'AP 2TB2E du vendredi : pas de cours pendant le stage de décembre',
+  apply(S) {
+    const sl = S.slots.find(s => s.type === 'ap' && s.day === 5 && /2TB2E/i.test(s.classLabel || ''));
+    if (!sl) return false;
+    S.events.push({ id: 'tb2e-stage-dec', type: 'pfmp', label: 'Stage 2TB2E', start: '2026-11-30', end: '2026-12-18', classIds: [], slotIds: [sl.id], noClass: true, startTime: '', endTime: '' });
+    return true;
+  },
 }];

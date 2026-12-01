@@ -102,7 +102,7 @@
       if (date < st.settings.rentree || date > st.settings.finAnnee) return 'Hors année scolaire';
       const h = holidayLabel(date);
       if (h) return h;
-      for (const ev of st.events) if (ev.noClass && !partial(ev) && !ev.classIds.length && date >= ev.start && date <= ev.end) return ev.label;
+      for (const ev of st.events) if (ev.noClass && !partial(ev) && !ev.classIds.length && !ev.slotIds && date >= ev.start && date <= ev.end) return ev.label;
       return null;
     }
     // Absence partielle : seulement certaines heures, ou co-interventions maintenues
@@ -177,7 +177,9 @@
         });
       }
       const pbEv = partialBlock(date, src, classIds, type), pb = pbEv ? pbEv.label : null;
-      const blocked = pb || (classIds.length && classIds.every(c => classBlocked(date, c)) ? classBlocked(date, classIds[0]) : null);
+      // Créneau d'une classe hors liste (ex. AP 2TB2E) rattaché à une période sans cours par son identifiant
+      const slotEv = st.events.find(ev => ev.noClass && Array.isArray(ev.slotIds) && ev.slotIds.includes(src.id) && date >= ev.start && date <= ev.end);
+      const blocked = pb || (slotEv && slotEv.label) || (classIds.length && classIds.every(c => classBlocked(date, c)) ? classBlocked(date, classIds[0]) : null);
       const bid = `${src.id}@${date}`;
       return {
         id: bid, srcId: src.id, extra: !!extra, date, start: src.start, end: src.end, type, counts,
