@@ -711,4 +711,40 @@ window.PATCHES = [{
     S.settings.apConvertedOn2Dec = converted;
     return true;
   },
+}, {
+  id: '2026-12-02-o',
+  label: 'Mardi 1er déc. : séances faites, et tout cours passé compté comme réalisé',
+  apply(S, h) {
+    const { E, bump } = h;
+    const dateOf = k => k.split('@')[1].split('#')[0];
+    const setO = (k, f) => { S.occ[k] = { ...(S.occ[k] || {}), ...f }; };
+    const m = S.sequences.find(q => q.classId === 'ccap1m' && /forces et poids/i.test(q.title));
+    if (!m) return false;
+    // CAP1 Mét : séance 1 de forces et poids faite le mardi 1er déc. (heure d'accompagnement de l'après-midi), pas le lundi 30 nov.
+    const s1 = S.seances.filter(s => s.sequenceId === m.id).sort((a, b) => a.order - b.order)[0];
+    const ap = E.blocksOn('2026-12-01').find(b => b.type === 'ap' && b.classIds.length === 1 && b.classIds[0] === 'ccap1m');
+    const lun = E.blocksOn('2026-11-30').find(b => b.type === 'cours' && b.classIds.length === 1 && b.classIds[0] === 'ccap1m');
+    if (ap) setO(ap.hours[0].id, { counts: true, status: 'realisee', pin: s1.id });
+    if (lun) for (const x of lun.hours) { const r = { ...(S.occ[x.id] || {}) }; delete r.status; delete r.pin; r.reserved = true; S.occ[x.id] = r; S.notes[x.id.split('#')[0]] = 'Accompagnement (pas de séance de progression)'; }
+    // Tout cours passé jusqu'au mercredi 2 déc. est réalisé (les statuts déjà saisis sont gardés)
+    bump();
+    for (const [hid, o] of Object.entries(E.plan().occ))
+      if (o.seanceId && !o.status && dateOf(hid) <= '2026-12-02') setO(hid, { status: 'realisee' });
+    // Ensuite, chaque cours passé compte comme réalisé, sauf indication contraire
+    S.settings.autoDone = true;
+    // Nouvelle référence des progressions figées
+    bump();
+    const p = E.plan();
+    for (const c of S.classes) {
+      const seqs = S.sequences.filter(q => q.classId === c.id).sort((a, b) => a.order - b.order).map(q => {
+        const se = S.seances.filter(s => s.sequenceId === q.id && !s.skipped).sort((a, b) => a.order - b.order).map(s => ({ title: s.title, date: (p.seance[s.id] || {}).date || null }));
+        return { title: q.title, hours: se.length, start: se[0] ? se[0].date : null, end: se.length ? se[se.length - 1].date : null, seances: se };
+      }).filter(q => q.seances.length);
+      if (!seqs.length) continue;
+      const ini = { importedAt: '2026-12-02', source: 'progressions du 29 nov. – 2 déc.', capacity: (p.perClass[c.id] || {}).capacity || 0, sequences: seqs };
+      ini.text = h.iniText(ini);
+      S.initial[c.id] = ini;
+    }
+    return true;
+  },
 }];
