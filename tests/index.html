@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Tests du moteur — Pilotage</title>
+  <style>body { font: 15px system-ui; margin: 2rem; } .ok { color: #2e7d4f; } .ko { color: #b3261e; font-weight: 700; } li { margin: .2rem 0; }</style>
+</head>
+<body>
+  <h1>Tests du moteur de dates</h1>
+  <p>À ouvrir après chaque modification du moteur : http://localhost:8123/tests/ — tout doit être vert.</p>
+  <p id="summary"></p>
+  <ul id="out"></ul>
+  <script src="../js/engine.js"></script>
+  <script src="../donnees/depart.js"></script>
+  <script src="../donnees/correctifs.js"></script>
+  <script>
+    // Reconstitue les données 2026-2027 : données de départ + tous les correctifs, comme le fait l'application.
+    const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+    const iniText = ini => ini.sequences.map((q, i) => `SÉQUENCE | ${i + 1} | ${q.title}`).join('\n');
+    let n = 0; const uid = () => 't' + (++n);
+    let S = JSON.parse(JSON.stringify(window.DEPART));
+    Object.assign(S, { notes: S.notes || {}, homework: {}, quizzes: [], _rev: 1 });
+    const E = PE.Engine(() => S);
+    for (const p of window.PATCHES) p.apply(S, { E, uid, norm, iniText, addDays: PE.addDays, bump: () => { S._rev++; } });
+    S._rev++;
+
+    const results = [];
+    const check = (label, got, want) => results.push({ label, ok: got === want, got, want });
+    const plan = E.plan();
+    const dateOf = (cid, re, which) => {
+      const hits = S.seances.filter(s => { const q = S.sequences.find(x => x.id === s.sequenceId); return q && q.classId === cid && re.test(s.title + ' | ' + q.title); });
+      const s = hits[which || 0]; const i = s && plan.seance[s.id];
+      return i ? (i.firstDate || null) : null;
+    };
+
+    check('Lundi 9 novembre 2026 = Q1', E.weekType('2026-11-09'), 1);
+    check('Lundi 2 novembre 2026 = Q2', E.weekType('2026-11-02'), 2);
+    check('Lundi 30 novembre 2026 = Q2', E.weekType('2026-11-30'), 2);
+    check('Lundi 4 janvier 2027 = Q1 (vacances non comptées)', E.weekType('2027-01-04'), 1);
+    check('2MV — évaluation de statistique le mardi 10 nov.', dateOf('c2mv', /^Évaluation : statistique/), '2026-11-10');
+    check('2MV — lecture graphique 1 le vendredi 13 nov.', dateOf('c2mv', /^Lire une courbe/), '2026-11-13');
+    check('2MV — lecture graphique 3 le vendredi 27 nov.', dateOf('c2mv', /^Tracer une courbe/), '2026-11-27');
+    check('2MV — évaluation de Pythagore le mardi 24 nov.', dateOf('c2mv', /^Évaluation : Pythagore/), '2026-11-24');
+    check('2MV — Thalès sur l’AP du lundi 4 janv. (2MV2)', dateOf('c2mv', /^Thalès dans le triangle/), '2027-01-04');
+    check('2MV — premier degré démarre le lundi 4 janv.', dateOf('c2mv', /^Mettre un problème en équation/), '2027-01-04');
+    check('2MV — dernière évaluation de l’année avant le 2 juillet', (dateOf('c2mv', /^Évaluation : équations, systèmes/) || '9') <= '2027-07-02', true);
+    check('1MV Maths — géométrie dans l’espace évaluée le mardi 8 déc.', dateOf('c1mvm', /^Évaluation : géométrie dans l’espace/), '2026-12-08');
+    check('1MV Maths — résolution graphique en co-intervention le vendredi 5 févr.', dateOf('c1mvm', /^Exercices en situation d’atelier \(1\)/), '2027-02-05');
+    check('1MV Maths — dérivée démarre le mardi 16 févr.', dateOf('c1mvm', /^Sécantes et tangente/), '2027-02-16');
+    check('1MV Maths — trigonométrie finie au plus tard le 4 juin', (dateOf('c1mvm', /^Révision et évaluation : trigonométrie/) || '9') <= '2027-06-04', true);
+    check('1MV PC — évaluation de pression le mardi 15 déc. (1MV2 sur l’heure de maths)', dateOf('c1mvpc', /^Évaluation : pression/), '2026-12-15');
+    check('1MV PC — révision des ondes avant la Toussaint', (dateOf('c1mvpc', /^Révision : ondes/) || '9') <= '2026-10-16', true);
+    check('1MV PC — pression démarre le lundi 30 nov.', dateOf('c1mvpc', /^Force pressante et pression/), '2026-11-30');
+    check('CAP1 Peint — évaluation du chapitre 1 le mardi 10 nov.', dateOf('ccap1p', /^Évaluation : pourcentages/), '2026-11-10');
+    check('CAP1 Peint — figures planes faite le mardi 10 nov. (co-intervention)', dateOf('ccap1p', /^Figures planes/), '2026-11-10');
+    check('CAP1 Mét — angles le vendredi 20 nov. (13 nov. : formation civique)', dateOf('ccap1m', /^Angles/), '2026-11-20');
+    check('CAP1 Peint — géométrie (1) évaluée fin novembre', (dateOf('ccap1p', /^Évaluation de géométrie/) || '9') <= '2026-11-27', true);
+    check('CAP1 Mét — géométrie (1) évaluée fin novembre', (dateOf('ccap1m', /^Évaluation de géométrie/) || '9') <= '2026-11-27', true);
+    check('CAP1 Peint — PC forces et poids : révision lundi 7 déc. (AP)', dateOf('ccap1p', /^Révision : forces/), '2026-12-07');
+    check('CAP1 Mét — PC forces et poids : révision vendredi 4 déc. (2e heure)', dateOf('ccap1m', /^Révision : forces/), '2026-12-04');
+    check('CAP1 Peint — PC forces et poids : évaluation mardi 8 déc.', dateOf('ccap1p', /^Évaluation : forces/), '2026-12-08');
+    check('CAP1 Mét — PC forces et poids : évaluation mardi 8 déc.', dateOf('ccap1m', /^Évaluation : forces/), '2026-12-08');
+    check('CAP — lire un graphique en co-intervention, évaluation commune mardi 15 déc.', [dateOf('ccap1p', /^Révision et évaluation : lire un graphique/), dateOf('ccap1m', /^Révision et évaluation : lire un graphique/)].join(','), '2026-12-15,2026-12-15');
+    check('Aucun cours du mercredi 16 au vendredi 18 déc.', ['2026-12-16', '2026-12-17', '2026-12-18'].some(d => E.blocksOn(d).length), false);
+    check('Mardi 29 juin : aucune séance (AP de CAP1 Mét redevenue AP)', E.blocksOn('2027-06-29').some(b => b.hours.some(x => plan.occ[x.id] && plan.occ[x.id].seanceId)), false);
+    check('Toute séance placée l’est sur un vrai créneau', Object.keys(plan.occ).every(hid => { const [src, rest] = hid.split('@'); return E.blocksOn(rest.split('#')[0]).some(b => b.srcId === src); }), true);
+    check('Mardi 17 nov. : aucun cours de 2MV compté (formation)', (plan.classHours.c2mv || []).some(h => h.date === '2026-11-17'), false);
+    check('Aucune séance sans créneau, toutes classes', Object.entries(plan.perClass).map(([id, k]) => k.unplaced ? `${id}:${k.unplaced}` : '').filter(Boolean).join(','), '');
+    check('Aucune marge négative, toutes classes', Object.entries(plan.perClass).filter(([, k]) => k.seances && k.margin < 0).map(([id]) => id).join(','), '');
+    check('Aucun cours passé à valider au 1er déc.', Object.entries(plan.occ).some(([hid, o]) => o.seanceId && !o.status && hid.split('@')[1] <= '2026-12-01#9'), false);
+    // 2MV : si des cours de maths sont perdus, les dernières AP de chaque groupe peuvent prendre le relais (sur proposition)
+    const S4 = JSON.parse(JSON.stringify(S)); S4._rev = 1;
+    const E4 = PE.Engine(() => S4);
+    const lost = (E4.plan().classHours.c2mv || []).filter(x => x.date >= '2027-03-01' && x.date < '2027-03-31').slice(0, 5);
+    lost.forEach(x => { S4.occ[x.id] = { ...(S4.occ[x.id] || {}), cancelled: true }; }); S4._rev++;
+    const avant = E4.plan().perClass.c2mv.unplaced;
+    const conv = E4.fillWithLastAP('c2mv', () => { S4._rev++; }).length;
+    check(`2MV : ${avant} séance(s) sans créneau → finies sur ${conv} AP de fin d’année`, avant > 0 && E4.plan().perClass.c2mv.unplaced === 0, true);
+
+    // Régression : l'état est remplacé par un autre avec le même numéro de révision (connexion en ligne)
+    let cur = { settings: S.settings, classes: S.classes, sequences: [], seances: [], slots: [], extras: [], events: [], holidays: S.holidays, occ: {}, notes: {}, initial: {}, _rev: 2 };
+    const E2 = PE.Engine(() => cur);
+    E2.plan();
+    cur = { ...S, _rev: 2 };
+    check('Recalcul quand les données sont remplacées (bug de la connexion)', Object.values(E2.plan().seance).filter(i => i.date).length > 150, true);
+
+    // Réglage « réalisé par défaut »
+    const S3 = { ...JSON.parse(JSON.stringify(S)), _rev: 1 }; S3.settings.autoDone = true;
+    check('« Réalisé par défaut » : plus aucun cours à valider', PE.Engine(() => S3).unvalidatedList().length, 0);
+
+    const ko = results.filter(r => !r.ok).length;
+    document.getElementById('summary').innerHTML = ko ? `<span class="ko">${ko} test(s) en échec sur ${results.length}</span>` : `<span class="ok">✓ ${results.length} tests réussis</span>`;
+    document.getElementById('out').innerHTML = results.map(r => `<li class="${r.ok ? 'ok' : 'ko'}">${r.ok ? '✓' : '✗'} ${r.label}${r.ok ? '' : ` — obtenu : ${r.got}, attendu : ${r.want}`}</li>`).join('');
+    window.__tests = { ko, total: results.length, failed: results.filter(r => !r.ok) };
+  </script>
+</body>
+</html>

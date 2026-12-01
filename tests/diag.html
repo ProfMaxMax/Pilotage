@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Diagnostic</title></head>
+<body><pre id="out">…</pre>
+<script src="../js/engine.js"></script>
+<script src="../donnees/depart.js"></script>
+<script src="../donnees/correctifs.js"></script>
+<script>
+(async () => {
+  const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+  const iniText = ini => ini.sequences.map((q, i) => `SÉQUENCE | ${i + 1} | ${q.title}`).join('\n');
+  let n = 0; const uid = () => 'd' + (++n);
+  let S, src = 'données de départ';
+  try { const r = await fetch('../test/online.json'); if (r.ok) { S = (await r.json()).data; src = 'sauvegarde exportée'; } } catch (e) {}
+  if (!S) S = JSON.parse(JSON.stringify(window.DEPART));
+  S = Object.assign({ notes: {}, homework: {}, quizzes: [], evaluations: [], exercises: [] }, S, { _rev: 1 });
+  S.settings.patches = S.settings.patches || [];
+  const E = PE.Engine(() => S);
+  const errs = [];
+  for (const p of window.PATCHES) if (!S.settings.patches.includes(p.id)) { try { p.apply(S, { E, uid, norm, iniText, addDays: PE.addDays, bump: () => { S._rev++; } }); } catch (e) { errs.push(p.id + ' : ' + e.message); } S.settings.patches.push(p.id); }
+  S._rev++;
+  const P = E.plan(), lines = [`Source : ${src}`, errs.length ? 'ERREURS : ' + errs.join(' | ') : 'correctifs OK'];
+  lines.push('AP transformées par le correctif : ' + (S.settings.apConvertedOn2Dec || []).map(k => k.split('@')[1]).join(', '));
+  for (const c of S.classes) {
+    const k = E.compare(c.id); if (!k || !k.seances) continue;
+    lines.push(`\n== ${c.short} : programme ${k.seances}, sans créneau ${k.unplaced}, marge ${k.margin}, avance ${k.delta}, à valider ${k.unvalidated}${k.tracks ? ' (groupe ' + k.worstGroup + ')' : ''}`);
+    for (const [hid, o] of Object.entries(P.occ)) {
+      if (o.classId !== c.id || !o.seanceId) continue;
+      const [srcId, rest] = hid.split('@');
+      if (!E.blocksOn(rest.split('#')[0]).some(x => x.srcId === srcId)) lines.push(`  ✗ séance sur un créneau inexistant : ${hid}`);
+    }
+    for (const q of E.orderedSequences(c.id)) {
+      const ss = E.orderedSeancesOf(q.id);
+      const d = ss.map(s => (P.seance[s.id] || {})).map(i => i.firstDate).filter(Boolean).sort();
+      lines.push(`  ${q.title} : ${ss.length} s. ${d[0] || '—'} → ${d[d.length - 1] || '—'}${ss.every(s => (P.seance[s.id] || {}).status === 'realisee') ? ' ✓fait' : ''}`);
+    }
+  }
+  const show = (cid, from, to) => {
+    const out = [];
+    for (let d = from; d <= to; d = PE.addDays(d, 1)) for (const b of E.blocksOn(d)) if (b.classIds.includes(cid)) b.hours.forEach(x => {
+      const o = P.occ[x.id]; let s = null;
+      if (o && o.multi) { const m = o.multi.find(m => m.classId === cid); s = m && S.seances.find(y => y.id === m.seanceId); }
+      else if (o && o.seanceId && o.classId === cid) s = S.seances.find(y => y.id === o.seanceId);
+      else if (o && o.split) s = S.seances.find(y => y.id === o.seanceId);
+      out.push(`${d.slice(5)} ${x.start} ${b.type}${b.group ? ' ' + b.group : ''}${b.blocked ? ' [' + b.blocked + ']' : ''} → ${s ? s.title.slice(0, 34) : (o && o.cancelled ? 'annulé' : '-')}${o && o.status ? ' ✓' : ''}`);
+    });
+    return out.join('\n   ');
+  };
+  lines.push('\nCAP1 Peint déc. :\n   ' + show('ccap1p', '2026-11-30', '2026-12-15'));
+  lines.push('\nCAP1 Mét déc. :\n   ' + show('ccap1m', '2026-11-30', '2026-12-15'));
+  lines.push('\n1MV PC déc. :\n   ' + show('c1mvpc', '2026-11-30', '2026-12-15'));
+  lines.push('\n2MV janv. :\n   ' + show('c2mv', '2027-01-04', '2027-01-26'));
+  document.getElementById('out').textContent = lines.join('\n');
+})();
+</script></body></html>
