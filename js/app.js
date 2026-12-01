@@ -841,7 +841,9 @@
   function seqVars(q) {
     const c = classById(q.classId);
     const ss = E.orderedSeancesOf(q.id).filter(s => !s.skipped);
-    return { entete: head(c), sequence_num: seqNum(q), sequence: q.title, seances: ss.length ? ss.map(numTxt).join('\n') : "(aucune séance saisie pour l'instant)" };
+    // Séquence de physique-chimie dans une classe de maths (CAP) : la matière du prompt suit la séquence
+    const entete = q.subject ? `Classe : ${c.short} (${c.classe}) — ${q.subject}` : head(c);
+    return { entete, sequence_num: seqNum(q), sequence: q.title, seances: ss.length ? ss.map(numTxt).join('\n') : "(aucune séance saisie pour l'instant)" };
   }
   const seanceListText = ids => ids.map(id => seanceById(id)).filter(Boolean).map(numTxt).join('\n');
 
@@ -1406,10 +1408,13 @@ Séquence 2 – Statistiques
       <div class="tablewrap"><table class="tbl"><thead><tr><th>Cours</th><th>Séance faite</th><th>Statut</th></tr></thead><tbody>
       ${list.map(({ d, x, b }) => {
         const rec = S.occ[x.id] || {}, o = p.occ[x.id] || {};
-        const auto = o.seanceId && !rec.pin && seanceById(o.seanceId) ? ' : ' + esc(numTxt(seanceById(o.seanceId))) : '';
+        const multi = b.classIds.length > 1;
+        const pinNow = rec.pin && (typeof rec.pin === 'object' ? rec.pin[c.id] : rec.pin);
+        const mine = o.multi ? (o.multi.find(m => m.classId === c.id) || {}).seanceId : o.seanceId;
+        const auto = mine && !pinNow && seanceById(mine) ? ' : ' + esc(numTxt(seanceById(mine))) : '';
         const cur = rec.cancelled ? 'annule' : (rec.status || '');
         return `<tr><td class="nowrap">${esc(fmt(d))} ${hm(x.start)}${b.group ? `<div class="small muted">${esc(b.group)}</div>` : ''}${b.type !== 'cours' ? `<div class="small muted">${b.type === 'ap' ? 'AP' : 'co-int.'}</div>` : ''}</td>
-          <td><select data-c="pin" data-h="${x.id}"><option value="">Automatique${auto}</option>${rec.pin ? opts.replace(`value="${rec.pin}"`, `value="${rec.pin}" selected`) : opts}</select></td>
+          <td><select data-c="pin" data-h="${x.id}" data-cls="${c.id}" ${multi ? 'data-multi="1"' : ''}><option value="">Automatique${auto}</option>${pinNow ? opts.replace(`value="${pinNow}"`, `value="${pinNow}" selected`) : opts}</select></td>
           <td><select data-c="hstatus" data-h="${x.id}">${STS.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`;
       }).join('')}</tbody></table></div>
       ${!all && rows.length > list.length ? `<button class="ghost small" data-a="pastAll" data-id="${c.id}">Voir les ${rows.length - list.length} cours plus anciens</button>` : ''}</details>`;
@@ -1897,7 +1902,7 @@ Mardi | 8h00-9h50 | Co-intervention | CAP1 Mét + CAP1 Peint | - | Q1 | - | Zabe
       if (!confirm(`Figer la progression actuelle de ${c.short} comme nouvelle référence ?\nL'avance et le retard seront calculés à partir d'aujourd'hui, sur les dates actuelles.`)) return;
       const p = E.plan();
       const seqs = E.orderedSequences(c.id).map(q => {
-        const se = E.orderedSeancesOf(q.id).filter(s => !s.skipped).map(s => ({ title: s.title, date: (p.seance[s.id] || {}).firstDate || null }));
+        const se = E.orderedSeancesOf(q.id).filter(s => !s.skipped).map(s => ({ title: s.title, date: (p.seance[s.id] || {}).date || null }));
         return { title: q.title, hours: se.length, start: se[0] ? se[0].date : null, end: se.length ? se[se.length - 1].date : null, seances: se };
       }).filter(q => q.seances.length);
       const ini = { importedAt: today(), source: 'progression en cours', capacity: (p.perClass[c.id] || {}).capacity || 0, sequences: seqs };
@@ -2160,7 +2165,15 @@ Mardi | 8h00-9h50 | Co-intervention | CAP1 Mét + CAP1 Peint | - | Q1 | - | Zabe
       save();
     },
     homework: t => { const v = t.value.trim(); if (v) S.homework[t.dataset.id] = v; else delete S.homework[t.dataset.id]; commit(); },
-    pin: t => { setOcc(t.dataset.h, r => { if (t.value) r.pin = t.value; else delete r.pin; }); save(); toast(t.value ? 'Séance fixée sur ce cours ; le reste de la progression suit son ordre.' : 'Retour à l\'ordre de la progression.'); },
+    pin: t => {
+      setOcc(t.dataset.h, r => {
+        if (t.dataset.multi || typeof r.pin === 'object') { // heure partagée : une séance par classe
+          const m = typeof r.pin === 'object' ? { ...r.pin } : {};
+          if (t.value) m[t.dataset.cls] = t.value; else delete m[t.dataset.cls];
+          if (Object.keys(m).length) r.pin = m; else delete r.pin;
+        } else if (t.value) r.pin = t.value; else delete r.pin;
+      });
+      save(); toast(t.value ? 'Séance fixée sur ce cours ; le reste de la progression suit son ordre.' : 'Retour à l\'ordre de la progression.'); },
     note: t => { const v = t.value.trim(); if (v) S.notes[t.dataset.id] = v; else delete S.notes[t.dataset.id]; save(); },
     pv: t => {
       const r = UI.edtPreview[Number(t.dataset.i)]; const f = t.dataset.f;

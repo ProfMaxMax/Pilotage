@@ -526,4 +526,189 @@ window.PATCHES = [{
     }
     return true;
   },
+}, {
+  id: '2026-12-02-n',
+  label: 'Mise à jour du 2 décembre : 2MV, CAP (maths et physique-chimie), 1MV PC et maths',
+  apply(S, h) {
+    const { E, uid, norm, bump } = h;
+    const byOrder = (a, b) => a.order - b.order;
+    const seqsOf = cid => S.sequences.filter(q => q.classId === cid).sort(byOrder);
+    const R = 'revision', V = 'evaluation';
+    const dateOf = k => k.split('@')[1].split('#')[0];
+    const setO = (k, f) => { S.occ[k] = { ...(S.occ[k] || {}), ...f }; };
+    const slot = pred => S.slots.find(pred);
+    const K = (sl, d, i) => `${sl.id}@${d}#${i || 0}`;
+    if (!['c2mv', 'ccap1p', 'ccap1m', 'c1mvm', 'c1mvpc'].every(cid => seqsOf(cid).length)) return false;
+
+    // Garde les N premières séquences d'une classe, remplace les suivantes par la nouvelle progression
+    const rebuild = (cid, keepN, specs) => {
+      const seqs = seqsOf(cid), drop = seqs.slice(keepN), dropIds = new Set(drop.map(q => q.id));
+      S.seances = S.seances.filter(s => !dropIds.has(s.sequenceId));
+      S.sequences = S.sequences.filter(q => !dropIds.has(q.id));
+      for (const k of ['evaluations', 'exercises', 'quizzes']) if (Array.isArray(S[k])) S[k] = S[k].filter(x => !dropIds.has(x.sequenceId));
+      seqs.slice(0, keepN).forEach((q, i) => { q.order = i; });
+      const out = [];
+      specs.forEach(([title, list, extra], i) => {
+        const prev = drop.find(o => norm(o.title) === norm(title));
+        const q = { id: uid(), classId: cid, title, convUrl: prev ? prev.convUrl : '', order: keepN + i, ...(extra || {}) };
+        S.sequences.push(q);
+        out.push(list.map(([t, kind], j) => { const s = { id: uid(), sequenceId: q.id, title: t, kind: kind || 'cours', prepared: false, order: j }; S.seances.push(s); return s; }));
+      });
+      return out;
+    };
+    // Remplace les séances d'une séquence à partir de la position `from` (les premières, déjà faites, restent)
+    const reseances = (q, from, list) => {
+      const ss = S.seances.filter(s => s.sequenceId === q.id).sort(byOrder);
+      const gone = new Set(ss.slice(from).map(s => s.id));
+      S.seances = S.seances.filter(s => !gone.has(s.id));
+      return list.map(([t, kind], j) => { const s = { id: uid(), sequenceId: q.id, title: t, kind: kind || 'cours', prepared: false, order: from + j }; S.seances.push(s); return s; });
+    };
+
+    /* ---------- 2MV ---------- */
+    const m2 = seqsOf('c2mv');
+    const lg2 = m2.find(q => norm(q.title).startsWith('lecturegraphique')), py = m2.find(q => norm(q.title).startsWith('pythagore'));
+    if (lg2 && py) {
+      py.title = 'Pythagore';
+      const ps = S.seances.filter(s => s.sequenceId === py.id).sort(byOrder);
+      S.seances = S.seances.filter(s => !(s.sequenceId === py.id && /thal/i.test(s.title) && s.kind !== V));
+      for (const s of ps) {
+        if (/^r[ée]ciproque/i.test(s.title)) s.title = 'Réciproque de Pythagore ; périmètre du cercle';
+        if (s.kind === V) s.title = 'Évaluation : Pythagore';
+      }
+      S.seances.filter(s => s.sequenceId === py.id).sort(byOrder).forEach((s, j) => { s.order = j; });
+      const ls = S.seances.filter(s => s.sequenceId === lg2.id).sort(byOrder);
+      if (ls[2]) ls[2].title = 'Tracer une courbe + évaluation courte';
+      // Les AP des 16 et 23 nov. sont restées des AP (Thalès et la somme des angles n'ont pas été vus)
+      for (const [k, r] of Object.entries(S.occ)) {
+        const sl = S.slots.find(x => x.id === k.split('@')[0]);
+        if (sl && sl.type === 'ap' && sl.classIds.includes('c2mv') && ['2026-11-16', '2026-11-23'].includes(dateOf(k)) && r.counts) { delete r.counts; if (!Object.keys(r).length) delete S.occ[k]; }
+      }
+      const keep = m2.indexOf(py) + 1;
+      const [th] = rebuild('c2mv', keep, [
+        ['Thalès et somme des angles (sur l’AP)', [['Thalès dans le triangle : calculer une longueur'], ['Somme des angles d’un triangle ; exercices']]],
+        ['Résolution d’un problème du premier degré', [['Mettre un problème en équation'], ['Résoudre ax = b, a + x = b et ax + b = c'], ['Problèmes d’atelier mis en équation'], ['Résoudre une inéquation ; solution sous forme d’intervalle'], ['Résolution graphique, à la calculatrice et au tableur'], ['Révision : résolution d’un problème du premier degré', R], ['Évaluation : résolution d’un problème du premier degré', V]]],
+        ['Fluctuation, simulation et probabilités', [['Expérience à deux issues ; échantillon ; fluctuation des fréquences'], ['Simulation (calculatrice, tableur, Python) ; étendue des fréquences'], ['Stabilisation des fréquences ; estimer une probabilité'], ['Expérience aléatoire, univers, issue, événement'], ['Calculer une probabilité'], ['Compter les issues : tableau à double entrée, arbre'], ['Révision : fluctuation, simulation et probabilités', R], ['Évaluation : fluctuation, simulation et probabilités', V]]],
+        ['Notion de fonction', [['Fonction, image, antécédent, f(x) ; expression, tableau de valeurs ; intervalles'], ['Tracer une courbe à la calculatrice ; un point est-il sur la courbe ?'], ['Sens de variation ; tableau de variations à partir d’un graphique ; maximum, minimum'], ['Fonction linéaire et proportionnalité'], ['Révision et évaluation : notion de fonction', V]]],
+        ['Fonction affine', [['Fonction affine : courbe, ordonnée à l’origine'], ['Coefficient directeur : lecture graphique, pente, taux d’accroissement'], ['Équation réduite, sens de variation, droites parallèles'], ['Trouver ax + b à partir de deux nombres et de leurs images'], ['Révision : fonction affine', R], ['Évaluation : fonction affine', V]]],
+        ['Équations, systèmes et fonction carré', [['Résoudre f(x) = c par le calcul et sur le graphique'], ['Résoudre f(x) < c'], ['Système de deux équations : résolution graphique'], ['Système de deux équations : à la calculatrice'], ['Fonction carré : tableau de valeurs, parabole, variations ; allure de kx²'], ['Courbe de f(x) + k ; variations de k × f'], ['Résoudre kx² = c et kx² < c'], ['Révision : équations, systèmes et fonction carré', R], ['Évaluation : équations, systèmes et fonction carré', V]]],
+      ]);
+      // Thalès et la somme des angles sur l'AP du lundi, pour chaque groupe (2MV2 : 4 et 18 janv. ; 2MV1 : 11 et 25 janv.)
+      const ap = g => slot(s => s.type === 'ap' && s.day === 1 && s.group === g && s.classIds.includes('c2mv'));
+      for (const [g, d1, d2] of [['2MV2', '2027-01-04', '2027-01-18'], ['2MV1', '2027-01-11', '2027-01-25']]) {
+        const sl = ap(g); if (!sl) continue;
+        setO(K(sl, d1), { counts: true, pin: th[0].id }); setO(K(sl, d2), { counts: true, pin: th[1].id });
+      }
+    }
+
+    /* ---------- CAP1 Peint et CAP1 Mét ---------- */
+    const caps = ['ccap1p', 'ccap1m'];
+    const ci1 = slot(s => s.type === 'coint' && s.day === 2 && s.weeks === '1' && s.classIds.includes('ccap1m'));
+    const ci2 = slot(s => s.type === 'coint' && s.day === 2 && s.weeks === '2' && s.classIds.includes('ccap1m'));
+    const apOf = (cid, day, w) => slot(s => s.type === 'ap' && s.day === day && s.weeks === w && s.classIds.length === 1 && s.classIds[0] === cid);
+    const lgCap = {}, cap = {};
+    for (const cid of caps) {
+      const seqs = seqsOf(cid), geo = seqs.find(q => norm(q.title).startsWith('geometrie1'));
+      if (!geo) continue;
+      // Géométrie (1) terminée et évaluée fin novembre : plus d'interros intermédiaires
+      S.seances = S.seances.filter(s => !(s.sequenceId === geo.id && /^interro interm/i.test(s.title)));
+      S.seances.filter(s => s.sequenceId === geo.id).sort(byOrder).forEach((s, j) => { s.order = j; });
+      const PC = { subject: 'Physique-chimie' };
+      cap[cid] = rebuild(cid, seqs.indexOf(geo) + 1, [
+        ['Lire un graphique (co-intervention)', [['Repère, placer un point'], ['Image, antécédent, tableau de valeurs'], ['Révision et évaluation : lire un graphique (30 min)', V]]],
+        ['PC — Forces et poids', [['Actions mécaniques et forces'], ['Poids et équilibre'], ['Révision : forces et poids', R], ['Évaluation : forces et poids', V]], PC],
+        ['PC — Mouvement et vitesse', [['Mouvement et trajectoire'], ['Vitesse : v = d / t ; km/h et m/s'], ['Révision et évaluation : mouvement et vitesse', V]], PC],
+        ['Statistique à une variable (avec les fractions)', [['Effectifs, fréquences et fractions'], ['Diagrammes en bâtons et circulaires'], ['Moyenne ; tableur'], ['Révision et évaluation : statistique (30 min)', V]]],
+        ['Pythagore et racines carrées', [['Carré et racine carrée d’un nombre'], ['Théorème de Pythagore : calculer une longueur'], ['Réciproque de Pythagore'], ['Révision : Pythagore et racines carrées', R], ['Évaluation : Pythagore et racines carrées', V]]],
+        ['Résolution d’un problème du premier degré', [['Équations ax = b et a + x = b'], ['Équations ax + b = c'], ['Mettre en équation, formules'], ['Révision : résolution d’un problème du premier degré', R], ['Évaluation : résolution d’un problème du premier degré', V]]],
+        ['PC — Température, chaleur et capteurs', [['Température et thermomètre'], ['Chaleur et changements d’état'], ['Capteur de température : circuit, ampèremètre, voltmètre'], ['Évaluation : température, chaleur et capteurs', V]], PC],
+        ['Géométrie (2) : solides, volumes, contenances', [['Solides usuels'], ['Volumes : cube, pavé, cylindre'], ['Boule, contenances'], ['Conversions de volumes et litres'], ['Problèmes : litres de peinture, pièces de métal'], ['Révision : géométrie (2)', R], ['Évaluation : géométrie (2) (CCF possible)', V]]],
+        ['Constructions et symétries', [['Médiatrice, parallèle, perpendiculaire'], ['Symétrie axiale'], ['Symétrie centrale'], ['Révision et évaluation : constructions et symétries', V]]],
+        ['Probabilités', [['Vocabulaire, calculer une probabilité'], ['Fluctuation : expériences, simulation'], ['Tableau à double entrée, arbre, événement contraire'], ['Révision et évaluation : probabilités (30 min)', V]]],
+      ]);
+      lgCap[cid] = cap[cid][0];
+    }
+    if (ci1 && ci2 && lgCap.ccap1p && lgCap.ccap1m) {
+      // Fin de la géométrie (1) sur les heures de novembre (AP et co-intervention comprises)
+      for (const [sl, d] of [[apOf('ccap1p', 1, '1'), '2026-11-23'], [apOf('ccap1p', 5, '1'), '2026-11-27'], [apOf('ccap1m', 5, '2'), '2026-11-20']]) if (sl) setO(K(sl, d), { counts: true });
+      setO(K(ci1, '2026-11-24', 0), { counts: true }); setO(K(ci1, '2026-11-24', 1), { counts: true });
+      // Décembre : lire un graphique en co-intervention (les deux classes), physique-chimie sur les autres heures
+      const pin = i => ({ ccap1p: lgCap.ccap1p[i].id, ccap1m: lgCap.ccap1m[i].id });
+      setO(K(ci2, '2026-12-01', 0), { counts: true, pin: pin(0) });
+      setO(K(ci1, '2026-12-08', 0), { counts: true, pin: pin(1) }); setO(K(ci1, '2026-12-08', 1), { counts: true, pin: pin(1) });
+      setO(K(ci2, '2026-12-15', 0), { counts: true, pin: pin(2) });
+      for (const d of ['2026-12-01', '2026-12-08', '2026-12-15']) { delete S.notes[`${ci1.id}@${d}`]; delete S.notes[`${ci2.id}@${d}`]; }
+      // Révision de forces et poids sur l'AP : peintures lundi 7 déc., métalliers vendredi 4 déc. (2e heure)
+      const p7 = apOf('ccap1p', 1, '1'), m4 = apOf('ccap1m', 5, '2');
+      if (p7) setO(K(p7, '2026-12-07'), { counts: true });
+      if (m4) setO(K(m4, '2026-12-04'), { counts: true });
+      // À partir de janvier : la co-intervention du mardi fait avancer la progression de maths
+      for (let d = '2026-12-16'; d <= S.settings.finAnnee; d = h.addDays(d, 1))
+        for (const sl of [ci1, ci2]) for (const b of E.blocksOn(d)) if (b.srcId === sl.id) b.hours.forEach((x, i) => setO(K(sl, d, i), { counts: true }));
+    }
+
+    /* ---------- 1MV PC : pression et force pressante ---------- */
+    const pcq = seqsOf('c1mvpc').find(q => norm(q.title).startsWith('pression'));
+    if (pcq) {
+      const ss = S.seances.filter(s => s.sequenceId === pcq.id).sort(byOrder);
+      const ev = ss.find(s => s.kind === V);
+      if (ev && /r[ée]vision/i.test(ev.title)) {
+        ev.title = 'Évaluation : pression et force pressante';
+        S.seances.push({ id: uid(), sequenceId: pcq.id, title: 'Révision : pression et force pressante', kind: R, prepared: false, order: ev.order });
+        ev.order += 1;
+      }
+      // Mardi 15 déc. : l'heure de maths du groupe 1MV2 sert à l'évaluation de physique-chimie
+      const mt = slot(s => s.type === 'cours' && s.day === 2 && s.group === '1MV2' && s.classIds.includes('c1mvm'));
+      if (mt) {
+        setO(K(mt, '2026-12-15'), { cancelled: true });
+        S.notes[`${mt.id}@2026-12-15`] = 'Heure donnée à la physique-chimie (évaluation pression, 1MV2)';
+        S.extras.push({ id: uid(), date: '2026-12-15', start: mt.start, end: mt.end, type: 'cours', classIds: ['c1mvpc'], classLabel: '', group: '1MV2', colleague: '', label: '', semester: '', weeks: '12' });
+      }
+    }
+
+    /* ---------- 1MV Maths : progression du 30 nov. ---------- */
+    const m1 = seqsOf('c1mvm'), g1 = m1.find(q => norm(q.title).startsWith('geometriedanslespace'));
+    if (g1) {
+      reseances(g1, 3, [['Reprise et sections d’un solide'], ['Représenter et sectionner un solide avec GeoGebra 3D'], ['Révision : géométrie dans l’espace (fin des exercices et bilan)', R], ['Évaluation : géométrie dans l’espace', V]]);
+      const [, , rg] = rebuild('c1mvm', m1.indexOf(g1) + 1, [
+        ['Fonctions polynômes de degré 2', [['Découvrir la parabole à l’outil numérique'], ['Parabole : nombre de solutions de f(x) = 0'], ['Forme factorisée : signe de a, sommet, axe de symétrie'], ['Tester une racine, factoriser'], ['Signe d’un polynôme factorisé, deuxième racine'], ['Balayage et solveur ; exercices'], ['Révision : polynômes de degré 2', R], ['Évaluation : polynômes de degré 2', V]]],
+        ['Statistique à deux variables', [['Nuage de points avec un outil numérique'], ['Droite d’ajustement par les moindres carrés'], ['Interpoler et extrapoler'], ['Coefficient de détermination R²'], ['Corrélation et causalité : exercices d’atelier'], ['Révision : statistique à deux variables', R], ['Évaluation : statistique à deux variables', V]]],
+        ['Résolution graphique (co-intervention)', [['Exercices en situation d’atelier (1)'], ['Exercices en situation d’atelier (2)'], ['Révision et évaluation : résolution graphique', V]]],
+        ['Fonction dérivée et étude des variations', [['Sécantes et tangente, nombre dérivé (GeoGebra)'], ['Tracer une tangente, équation réduite'], ['Dérivées à connaître'], ['Dériver un polynôme de degré 2 : exercices'], ['Signe de f′ et tableau de variations'], ['Extremum local et global'], ['Fonction inverse'], ['Problèmes d’optimisation (atelier)'], ['Révision : dérivée et variations', R], ['Évaluation : dérivée et variations', V]]],
+        ['Suites numériques', [['Notation u(n), générer des termes'], ['Sens de variation d’une suite'], ['Suite arithmétique : premier terme et raison'], ['Terme de rang n, nuage de points (n ; un)'], ['Sens de variation d’une suite arithmétique'], ['Somme de termes (tableur, Python)'], ['Révision : suites numériques', R], ['Évaluation de CCF : suites numériques', V]]],
+        ['Vecteurs du plan', [['Vecteur : direction, sens, norme ; vecteurs égaux, opposés'], ['Somme de vecteurs, produit par un réel, colinéarité'], ['Coordonnées d’un vecteur'], ['Norme d’un vecteur'], ['Applications : alignement, parallélisme, nature d’une figure'], ['Révision : vecteurs du plan', R], ['Évaluation : vecteurs du plan', V]]],
+        // (révision et évaluation dans la même séance : l'heure du mardi 15 déc. du groupe 1MV2 va à la physique-chimie)
+        ['Trigonométrie', [['Cercle trigonométrique, radians'], ['Conversions degrés ↔ radians'], ['Cosinus et sinus d’un réel, valeurs particulières'], ['Fonction sinus (GeoGebra) et fonction cosinus'], ['Révision et évaluation : trigonométrie', V]]],
+      ]);
+      // Résolution graphique en co-intervention, vendredis 5, 12 et 19 févr.
+      const ci = slot(s => s.type === 'coint' && s.day === 5 && s.classIds.includes('c1mvm'));
+      if (ci) ['2027-02-05', '2027-02-12', '2027-02-19'].forEach((d, j) => setO(K(ci, d), { counts: true, pin: rg[j].id }));
+    }
+
+    /* ---------- Ce qui a été fait (jusqu'au mardi 1er déc.) ---------- */
+    bump();
+    // Tout cours passé encore « à valider » est réalisé (les statuts déjà saisis, comme « non terminée », sont gardés)
+    for (const [hid, o] of Object.entries(E.plan().occ))
+      if (o.seanceId && !o.status && dateOf(hid) <= '2026-12-01') setO(hid, { status: 'realisee' });
+
+    /* ---------- Aucune séance sans créneau : dernières AP de l'année si besoin ---------- */
+    const converted = [];
+    for (const c of S.classes) for (const k of E.fillWithLastAP(c.id, bump)) { S.occ[k].apToMaths = true; converted.push(k); }
+
+    /* ---------- Progressions figées : nouvelle référence au 2 déc. ---------- */
+    bump();
+    const p = E.plan();
+    for (const c of S.classes) {
+      const seqs = seqsOf(c.id).map(q => {
+        // date de référence = quand tous les groupes ont fini la séance
+        const se = S.seances.filter(s => s.sequenceId === q.id && !s.skipped).sort(byOrder).map(s => ({ title: s.title, date: (p.seance[s.id] || {}).date || null }));
+        return { title: q.title, hours: se.length, start: se[0] ? se[0].date : null, end: se.length ? se[se.length - 1].date : null, seances: se };
+      }).filter(q => q.seances.length);
+      if (!seqs.length) continue;
+      const ini = { importedAt: '2026-12-02', source: 'progressions du 29 nov. – 2 déc.', capacity: (p.perClass[c.id] || {}).capacity || 0, sequences: seqs };
+      ini.text = h.iniText(ini);
+      S.initial[c.id] = ini;
+    }
+    S.settings.apConvertedOn2Dec = converted;
+    return true;
+  },
 }];

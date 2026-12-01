@@ -238,9 +238,11 @@
         if (rec.cancelled) { occ[h.id] = { cancelled: true, classId: c.id }; stats.lost++; continue; }
         if (rec.reserved) { occ[h.id] = { reserved: true, classId: c.id, past }; stats.reserved++; if (!past) stats.reservedFuture++; continue; }
         // Séance fixée sur ce créneau (ex. séquence de co-intervention) : elle ne suit pas l'ordre de la bibliothèque
-        if (rec.pin && pins.has(rec.pin)) {
-          const info = (seance[rec.pin] ||= { occ: [], started: false, status: null, date: null, start: null });
-          occ[h.id] = { seanceId: rec.pin, classId: c.id, status: rec.status || null, cont: info.started, past, pinned: true };
+        // (pin : un identifiant de séance, ou { classe: séance } pour une heure partagée par plusieurs classes)
+        const pinId = rec.pin && (typeof rec.pin === 'object' ? rec.pin[c.id] : rec.pin);
+        if (pinId && pins.has(pinId)) {
+          const info = (seance[pinId] ||= { occ: [], started: false, status: null, date: null, start: null });
+          occ[h.id] = { seanceId: pinId, classId: c.id, status: rec.status || null, cont: info.started, past, pinned: true };
           info.occ.push(h.id);
           if (!info.firstDate) info.firstDate = h.date;
           info.date = h.date; info.start = h.start;
@@ -296,7 +298,7 @@
       const occ = {}, seance = {}, perClass = {}, classHours = {};
       const t = today(), nm = nowMin();
       // Séances fixées sur un créneau précis (occ[heure].pin)
-      const pinnedIds = new Set(Object.values(st.occ).filter(r => r && r.pin && !r.cancelled).map(r => r.pin));
+      const pinnedIds = new Set(Object.values(st.occ).filter(r => r && r.pin && !r.cancelled).flatMap(r => typeof r.pin === 'object' ? Object.values(r.pin) : [r.pin]));
       for (const c of st.classes) {
         const own = orderedSeances(c.id).filter(s => !s.skipped);
         const list = own.filter(s => !pinnedIds.has(s.id)), pinList = own.filter(s => pinnedIds.has(s.id));
