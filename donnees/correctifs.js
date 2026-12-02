@@ -779,4 +779,38 @@ window.PATCHES = [{
     for (const k of Object.keys(S.notes)) if (gone.includes(k.split('@')[0])) delete S.notes[k];
     return true;
   },
+}, {
+  id: '2026-12-02-s',
+  label: '1MV, mardi 15 déc. : évaluation de PC l\'après-midi pour les deux groupes, accompagnement le matin',
+  apply(S, h) {
+    const { E, uid, bump } = h;
+    const D = '2026-12-15';
+    const pcSlot = S.slots.find(s => s.type === 'cours' && s.day === 2 && s.group === '1MV1' && s.classIds.includes('c1mvpc'));
+    const mSlot = S.slots.find(s => s.type === 'cours' && s.day === 2 && s.group === '1MV1' && s.classIds.includes('c1mvm'));
+    if (!pcSlot || !mSlot) return false;
+    const K = sl => `${sl.id}@${D}#0`;
+    const extra = (o) => S.extras.push({ id: uid(), date: D, classLabel: '', colleague: '', label: '', semester: '', weeks: '12', ...o });
+    // Matin (heure de PC du 1MV1) : accompagnement exceptionnel, pas de séance de progression
+    S.occ[K(pcSlot)] = { ...(S.occ[K(pcSlot)] || {}), cancelled: true };
+    S.notes[`${pcSlot.id}@${D}`] = 'Remplacé par une heure d\'accompagnement (les deux groupes au même point en maths avant les vacances)';
+    extra({ start: pcSlot.start, end: pcSlot.end, type: 'ap', classIds: ['c1mvm'], group: '1MV1' });
+    // Après-midi : l'heure de maths du 1MV1 sert à l'évaluation de PC (le 1MV2 la passe à l'heure suivante)
+    S.occ[K(mSlot)] = { ...(S.occ[K(mSlot)] || {}), cancelled: true };
+    S.notes[`${mSlot.id}@${D}`] = 'Heure donnée à la physique-chimie (évaluation pression, 1MV1)';
+    extra({ start: mSlot.start, end: mSlot.end, type: 'cours', classIds: ['c1mvpc'], group: '1MV1' });
+    // Nouvelle référence des progressions figées (1MV maths et PC)
+    bump();
+    const p = E.plan();
+    for (const cid of ['c1mvm', 'c1mvpc']) {
+      const seqs = S.sequences.filter(q => q.classId === cid).sort((a, b) => a.order - b.order).map(q => {
+        const se = S.seances.filter(s => s.sequenceId === q.id && !s.skipped).sort((a, b) => a.order - b.order).map(s => ({ title: s.title, date: (p.seance[s.id] || {}).date || null }));
+        return { title: q.title, hours: se.length, start: se[0] ? se[0].date : null, end: se.length ? se[se.length - 1].date : null, seances: se };
+      }).filter(q => q.seances.length);
+      if (!seqs.length) continue;
+      const ini = { importedAt: '2026-12-02', source: 'progressions du 29 nov. – 2 déc.', capacity: (p.perClass[cid] || {}).capacity || 0, sequences: seqs };
+      ini.text = h.iniText(ini);
+      S.initial[cid] = ini;
+    }
+    return true;
+  },
 }];
