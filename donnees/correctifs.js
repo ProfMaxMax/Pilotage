@@ -813,4 +813,15 @@ window.PATCHES = [{
     }
     return true;
   },
+}, {
+  id: '2026-12-02-t',
+  label: '1MV, mardi 15 déc. : plus de « cours annulé » (AP le matin, PC ponctuelle l\'après-midi)',
+  apply(S) {
+    const D = '2026-12-15';
+    const hrs = S.slots.filter(s => s.type === 'cours' && s.day === 2 && ['c1mvm', 'c1mvpc'].some(c => s.classIds.includes(c)))
+      .map(s => `${s.id}@${D}#0`).filter(k => S.occ[k] && S.occ[k].cancelled);
+    if (!hrs.length) return false;
+    for (const k of hrs) { S.occ[k] = { ...S.occ[k], replaced: true }; delete S.notes[k.split('#')[0]]; }
+    return true;
+  },
 }];

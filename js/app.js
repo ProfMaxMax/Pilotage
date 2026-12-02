@@ -510,9 +510,28 @@
     if (!S.classes.length || (!S.slots.length && !S.extras.length) || !S.seances.length) return '';
     let open = !isPhone();
     try { const v = localStorage.getItem('pedago.ui.dash'); if (v != null) open = v === '1'; } catch (e) { /* ignore */ }
+    // CAP : une carte pour les maths, une carte pour la physique-chimie
+    const subjCard = (c, k, sj) => {
+      const seqs = E.orderedSequences(c.id).filter(q => subjOf(q) === sj);
+      const ss = seqs.flatMap(q => E.orderedSeancesOf(q.id)).filter(s => !s.skipped), ids = new Set(ss.map(s => s.id));
+      const done = ss.filter(s => E.seanceStatus(s) === 'realisee').length;
+      const seqDone = seqs.filter(q => E.orderedSeancesOf(q.id).filter(s => !s.skipped).every(s => E.seanceStatus(s) === 'realisee')).length;
+      const hs = subjectHours(c, ids), fut = hs.total[1];
+      const parts = [`${hs.cours[1]} de cours`]; if (hs.ap[1]) parts.push(`${hs.ap[1]} AP`); if (hs.coint[1]) parts.push(`${hs.coint[1]} co-int.`);
+      const up = E.upcoming(c.id, 40).map(u => ({ ...u, occ: { seanceId: u.occ.multi ? (u.occ.multi.find(m => m.classId === c.id) || {}).seanceId : u.occ.seanceId } }))
+        .filter((u, i, a) => ids.has(u.occ.seanceId) && a.findIndex(v => v.occ.seanceId === u.occ.seanceId) === i).slice(0, 2);
+      return `<div class="dc" style="--cc:${classColor(c.id)}">
+        <div class="dch"><b>${esc(c.short)} ${SUBJ[sj]}</b>${deltaText(k.delta, k.unvalidated)}</div>
+        <div class="dcn"><b>Programme : ${ss.length} h</b> · fait ${done} · <b>reste ${ss.length - done} h</b> · séquences ${seqDone} / ${seqs.length}</div>
+        <div class="dcn">Heures prévues d'ici la fin : <b>${fut} h</b> <span class="muted">(${parts.join(' + ')})</span></div>
+        <div class="dcn muted">Marge de la classe (maths + PC) : ${k.margin > 0 ? '+' : ''}${k.margin} h</div>
+        ${up.map(u => { const s = seanceById(u.occ.seanceId); return `<a href="#" class="dcu" data-a="openSeance" data-id="${s.id}">${esc(fmt(u.hour.date))} · ${esc(numTxt(s))}</a>`; }).join('')}
+      </div>`;
+    };
     const cards = S.classes.map(c => {
       const k = E.compare(c.id);
       if (!k || !k.seances) return '';
+      if (isSplit(c.id)) return subjCard(c, k, 'maths') + subjCard(c, k, 'pc');
       const planned = k.plannedHours != null ? k.plannedHours : k.seances;
       const up = E.upcoming(c.id, 2);
       return `<div class="dc" style="--cc:${classColor(c.id)}">

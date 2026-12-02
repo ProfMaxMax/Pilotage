@@ -199,7 +199,10 @@
           if (sl.day !== wd) continue;
           if (sl.weeks !== '12' && sl.weeks !== String(wt)) continue;
           if (sl.semester && sl.semester !== sem) continue;
-          out.push(makeBlock(sl, date, false));
+          const b = makeBlock(sl, date, false);
+          // Heure remplacée par un cours ponctuel (ex. évaluation de PC à la place des maths) : on ne l'affiche pas
+          if (b.hours.every(x => st.occ[x.id] && st.occ[x.id].replaced)) continue;
+          out.push(b);
         }
       }
       for (const ex of st.extras) if (ex.date === date) out.push(makeBlock(ex, date, true));
