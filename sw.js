@@ -1,5 +1,5 @@
 ﻿// Service worker : l'application s'ouvre même sans réseau. Changer VERSION à chaque mise en ligne.
-const VERSION = 'pilotage-v3.8.1';
+const VERSION = 'pilotage-v3.9.0';
 const SHELL = ['./', 'index.html', 'css/style.css', 'js/config.js', 'js/sync.js', 'js/engine.js', 'js/prompts.js', 'js/importers.js', 'donnees/correctifs.js', 'js/app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -12,8 +12,9 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // API du calendrier : réseau direct
   // Réseau d'abord (pour recevoir les mises à jour), cache en secours.
+  // « no-cache » : le navigateur revérifie chaque fichier auprès du site au lieu de garder l'ancien 10 minutes.
   e.respondWith(
-    fetch(e.request).then(res => {
+    fetch(new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' })).then(res => {
       const copy = res.clone();
       caches.open(VERSION).then(c => c.put(e.request, copy));
       return res;

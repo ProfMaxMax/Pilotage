@@ -586,20 +586,37 @@
       .map(ev => `<i class="band ev" style="left:${x(ev.start)}%;width:${w(ev.start, ev.end)}%" title="${esc(ev.label)}"></i>`).join('');
     const t = today();
     const todayLine = t >= a && t <= b ? `<i class="tline" style="left:${x(t)}%"></i>` : '';
+    // Une séquence qui traverse une PFMP (ou une période sans cours de la classe) est coupée : la période reste vide
+    const cut = (cid, s, e) => {
+      let segs = [[s, e]];
+      for (const ev of S.events.filter(v => v.noClass && !v.startTime && !v.keepCoint && v.classIds.includes(cid) && v.end >= s && v.start <= e))
+        segs = segs.flatMap(([a1, b1]) => ev.end < a1 || ev.start > b1 ? [[a1, b1]]
+          : [...(ev.start > a1 ? [[a1, addDays(ev.start, -1)]] : []), ...(ev.end < b1 ? [[addDays(ev.end, 1), b1]] : [])]);
+      return segs;
+    };
+    const longest = segs => segs.reduce((m, sg, k) => (w(sg[0], sg[1]) > w(segs[m][0], segs[m][1]) ? k : m), 0);
     let rows = '';
     for (const c of S.classes) {
       const col = classColor(c.id);
       const evs = S.events.filter(ev => ev.classIds.includes(c.id))
         .map(ev => `<i class="cev ev-${ev.type}" style="left:${x(ev.start)}%;width:${w(ev.start, ev.end)}%" title="${esc(ev.label)} : ${esc(fmt(ev.start))} → ${esc(fmt(ev.end))}">${esc(EVENT_TYPES[ev.type])}</i>`).join('');
-      const seqs = E.orderedSequences(c.id).map((q, i) => {
-        const sp = E.sequenceSpan(q.id);
-        if (!sp.start) return '';
-        return `<a href="#" class="ybar" data-a="yearSeq" data-id="${q.id}" style="left:${x(sp.start)}%;width:${w(sp.start, sp.end)}%" title="Séquence ${i + 1} – ${esc(q.title)} : ${esc(fmt(sp.start))} → ${esc(fmt(sp.end))}">S${i + 1} ${esc(q.title)}</a>`;
-      }).join('');
       const ini = S.initial[c.id];
-      const iniBars = ini ? ini.sequences.filter(q => q.start).map((q, i) =>
-        `<i class="ibar" style="left:${x(q.start)}%;width:${w(q.start, q.end)}%" title="Prévu — S${i + 1} ${esc(q.title)} : ${esc(fmt(q.start))} → ${esc(fmt(q.end))}"></i>`).join('') : '';
-      rows += `<div class="yrow" style="--cc:${col}"><div class="ylab">${esc(c.short)}</div><div class="ytrack">${evs}${seqs}${iniBars}</div></div>`;
+      // CAP : une ligne pour les maths, une ligne pour la physique-chimie
+      const parts = isSplit(c.id) ? ['maths', 'pc'] : [null];
+      for (const sj of parts) {
+        const list = E.orderedSequences(c.id).filter(q => !sj || subjOf(q) === sj);
+        const seqs = list.map((q, i) => {
+          const sp = E.sequenceSpan(q.id);
+          if (!sp.start) return '';
+          const segs = cut(c.id, sp.start, sp.end), big = longest(segs);
+          const tip = `Séquence ${i + 1} – ${esc(q.title)} : ${esc(fmt(sp.start))} → ${esc(fmt(sp.end))}`;
+          return segs.map((sg, k) => `<a href="#" class="ybar" data-a="yearSeq" data-id="${q.id}" style="left:${x(sg[0])}%;width:${w(sg[0], sg[1])}%" title="${tip}">${k === big ? `S${i + 1} ${esc(q.title)}` : ''}</a>`).join('');
+        }).join('');
+        const iniList = ini ? ini.sequences.filter(q => q.start && (!sj || list.some(y => norm(y.title) === norm(q.title)))) : [];
+        const iniBars = iniList.map((q, i) => cut(c.id, q.start, q.end).map(sg =>
+          `<i class="ibar" style="left:${x(sg[0])}%;width:${w(sg[0], sg[1])}%" title="Prévu — S${i + 1} ${esc(q.title)} : ${esc(fmt(q.start))} → ${esc(fmt(q.end))}"></i>`).join('')).join('');
+        rows += `<div class="yrow" style="--cc:${col}"><div class="ylab">${esc(c.short)}${sj ? `<div class="small muted">${sj === 'pc' ? 'Physique-chimie' : 'Maths'}</div>` : ''}</div><div class="ytrack">${evs}${seqs}${iniBars}</div></div>`;
+      }
     }
     return `<div class="yearwrap"><div class="year">
       <div class="yrow yhead"><div class="ylab"></div><div class="ytrack ymonths">${months}</div></div>
@@ -1387,7 +1404,63 @@ Séquence 2 – Statistiques
   }
 
   /* Progression effective : déroulé réel, comparaison, réorganisation */
+  /* CAP : onglet d'une seule matière (maths OU physique-chimie). Tout y est calculé sur les séances de cette
+     matière : heures qu'elles occupent (passées / à venir), séances faites, journal des cours passés. */
+  function subjectHours(c, ids) {
+    const p = E.plan(), t = today(), r = { cours: [0, 0], ap: [0, 0], coint: [0, 0] };
+    let last = null;
+    for (const [hid, o] of Object.entries(p.occ)) {
+      const sid = o.multi ? (o.multi.find(m => m.classId === c.id) || {}).seanceId : (o.classId === c.id ? o.seanceId : null);
+      if (!sid || !ids.has(sid)) continue;
+      const d = hid.split('@')[1].split('#')[0], src = S.slots.find(x => x.id === hid.split('@')[0]) || S.extras.find(x => x.id === hid.split('@')[0]);
+      const type = src && src.type === 'ap' ? 'ap' : src && src.type === 'coint' ? 'coint' : 'cours';
+      r[type][d < t ? 0 : 1]++;
+      if (!last || d > last) last = d;
+    }
+    return { ...r, last, total: [r.cours[0] + r.ap[0] + r.coint[0], r.cours[1] + r.ap[1] + r.coint[1]] };
+  }
+  function renderSubject(c, subj) {
+    const k = E.compare(c.id) || {}, ini = k.initial, label = SUBJ[subj], lower = label.toLowerCase();
+    const seqs = progSeqs(c.id), ss = seqs.flatMap(q => E.orderedSeancesOf(q.id)).filter(s => !s.skipped);
+    const ids = new Set(ss.map(s => s.id)), hs = subjectHours(c, ids);
+    const done = ss.filter(s => E.seanceStatus(s) === 'realisee').length;
+    const seqDone = seqs.filter(q => E.orderedSeancesOf(q.id).filter(s => !s.skipped).every(s => E.seanceStatus(s) === 'realisee')).length;
+    const row = (l, a) => `<tr><td>${l}</td><td><b>${sum(a)}</b></td><td>${a[0]}</td><td>${a[1]}</td></tr>`;
+    let h = `<section class="card"><h2>${esc(c.short)} — ${label} : l'année en heures</h2>
+      <div class="tablewrap"><table class="tbl htbl"><thead><tr><th></th><th>Année</th><th>Passées</th><th>À venir</th></tr></thead><tbody>
+        ${row(`<b>Heures de ${lower}</b> (cours)`, hs.cours)}
+        ${sum(hs.ap) ? row('Sur des heures d\'accompagnement', hs.ap) : ''}
+        ${sum(hs.coint) ? row('En co-intervention', hs.coint) : ''}
+        <tr class="tot"><td><b>Total ${lower}</b></td><td><b>${sum(hs.total)}</b></td><td>${hs.total[0]}</td><td>${hs.total[1]}</td></tr>
+      </tbody></table></div>
+      <div class="tiles">
+        ${tile(ss.length + ' h', `le programme de ${lower}`)}
+        ${tile(done + ' h', 'faites')}
+        ${tile((ss.length - done) + ' h', 'reste à faire')}
+        ${tile(`${seqDone} / ${seqs.length}`, 'séquences terminées')}
+      </div>
+      <p class="small muted">${hs.last ? `Dernière séance de ${lower} prévue : ${esc(fmt(hs.last, { weekday: 'long', day: 'numeric', month: 'long' }))}. ` : ''}Les créneaux de la classe sont partagés entre maths et physique-chimie : la marge de fin d'année (${k.margin > 0 ? '+' : ''}${k.margin || 0} h) est commune aux deux matières.</p></section>`;
+    h += pastJournal(c, ids);
+    h += seqCards(c, ini, seqs);
+    return h;
+  }
+  function seqCards(c, ini, seqs) {
+    const all = E.orderedSequences(c.id);
+    let h = '';
+    if (!seqs.length) h += `<div class="empty">Aucune séance pour cette classe.</div>`;
+    seqs.forEach((q, i) => {
+      const ss = E.orderedSeancesOf(q.id);
+      const done = ss.filter(s => E.seanceStatus(s) === 'realisee').length;
+      const sp = E.sequenceSpan(q.id), iq = ini && ini.sequences[all.indexOf(q)];
+      h += `<section class="card seq" style="--cc:${classColor(c.id)}"><div class="seqh"><h2>Séquence ${i + 1} – ${esc(q.title)}</h2><span class="muted small">${done} / ${ss.length}</span></div>
+        <p class="small muted">Effectif : ${esc(span(sp.start, sp.end))}${iq ? ` · Prévu : ${esc(span(iq.start, iq.end))}` : ''}</p>
+        <ol class="slist">${ss.map(seanceItem).join('')}</ol>
+        <div class="row"><button class="ghost small" data-a="addSeance" data-id="${q.id}">＋ Séance</button></div></section>`;
+    });
+    return h;
+  }
   function renderEffective(c) {
+    if (UI.progSubj) return renderSubject(c, UI.progSubj);
     const k = E.compare(c.id) || {};
     const ini = k.initial;
     let h = S.slots.some(s => s.classIds.includes(c.id)) ? yearCard(c) : '';
@@ -1408,35 +1481,25 @@ Séquence 2 – Statistiques
     h += reorgHtml(c, k);
     h += pastJournal(c);
     h = unplacedCard(c.id) + h;
-    const all = E.orderedSequences(c.id), seqs = progSeqs(c.id);
-    if (UI.progSubj) h += `<h3>${esc(c.short)} — ${SUBJ[UI.progSubj]} : ${seqs.length} séquences, ${seqs.reduce((n, q) => n + E.orderedSeancesOf(q.id).length, 0)} séances</h3>`;
-    if (!seqs.length) h += `<div class="empty">Aucune séance pour cette classe.</div>`;
-    seqs.forEach((q, i) => {
-      const ss = E.orderedSeancesOf(q.id);
-      const done = ss.filter(s => E.seanceStatus(s) === 'realisee').length;
-      const sp = E.sequenceSpan(q.id), iq = ini && ini.sequences[all.indexOf(q)];
-      h += `<section class="card seq" style="--cc:${classColor(c.id)}"><div class="seqh"><h2>Séquence ${i + 1} – ${esc(q.title)}</h2><span class="muted small">${done} / ${ss.length}</span></div>
-        <p class="small muted">Effectif : ${esc(span(sp.start, sp.end))}${iq ? ` · Prévu : ${esc(span(iq.start, iq.end))}` : ''}</p>
-        <ol class="slist">${ss.map(seanceItem).join('')}</ol>
-        <div class="row"><button class="ghost small" data-a="addSeance" data-id="${q.id}">＋ Séance</button></div></section>`;
-    });
-    return h;
+    return h + seqCards(c, ini, E.orderedSequences(c.id));
   }
 
   /* Journal des cours passés : dire, heure par heure, quelle séance a été faite et comment ça s'est passé.
      La suite de la progression se recalcule toute seule. */
-  function pastJournal(c) {
+  function pastJournal(c, onlyIds) {
     const t = today(), nm = PE.nowMin(), p = E.plan(), rows = [];
+    // Onglet d'une matière : seulement les heures où une séance de cette matière a été faite
+    const mineOf = x => { const o = p.occ[x.id] || {}; return o.multi ? (o.multi.find(m => m.classId === c.id) || {}).seanceId : o.seanceId; };
     for (let d = c.startDate || S.settings.rentree; d <= t; d = addDays(d, 1)) {
       for (const b of E.blocksOn(d)) {
         if (!b.classIds.includes(c.id) || b.blocked || E.classBlocked(d, c.id)) continue;
-        for (const x of b.hours) if (x.counts && (d < t || toMin(x.end) <= nm)) rows.push({ d, x, b });
+        for (const x of b.hours) if (x.counts && (d < t || toMin(x.end) <= nm) && (!onlyIds || onlyIds.has(mineOf(x)))) rows.push({ d, x, b });
       }
     }
     if (!rows.length) return '';
     rows.reverse();
     const all = UI.pastAll === c.id, list = all ? rows : rows.slice(0, 12);
-    const opts = E.orderedSequences(c.id).map(q => `<optgroup label="Séq. ${seqNum(q)} – ${esc(q.title)}">${E.orderedSeancesOf(q.id).filter(s => !s.skipped).map(s => `<option value="${s.id}">${esc(numTxt(s))}</option>`).join('')}</optgroup>`).join('');
+    const opts = (onlyIds ? progSeqs(c.id) : E.orderedSequences(c.id)).map((q, j) => `<optgroup label="Séq. ${onlyIds ? j + 1 : seqNum(q)} –${esc(q.title)}">${E.orderedSeancesOf(q.id).filter(s => !s.skipped).map(s => `<option value="${s.id}">${esc(numTxt(s))}</option>`).join('')}</optgroup>`).join('');
     const STS = [['', '— à valider —'], ['realisee', 'Réalisée'], ['non_terminee', 'Non terminée'], ['reportee', 'Reportée'], ['non_realisee', 'Non réalisée'], ['annule', 'Cours annulé']];
     return `<details class="edit card" ${UI.pastOpen === c.id ? 'open' : ''} data-past="${c.id}"><summary>Corriger ce qui s'est passé (${rows.length} cours passés)</summary>
       <p class="small muted">Pour chaque heure : la séance réellement faite et son statut. Une séance qui a duré 2 h : choisissez-la sur les deux heures. Le reste de la progression se recalcule.</p>

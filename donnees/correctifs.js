@@ -767,4 +767,16 @@ window.PATCHES = [{
     for (const k of Object.keys(S.notes)) if (gone.includes(k.split('@')[0])) delete S.notes[k];
     return true;
   },
+}, {
+  id: '2026-12-02-r',
+  label: 'Lundi 30 nov. : plus aucun cours CAP de 15h30 à 17h30 (vérification)',
+  apply(S) {
+    const isCap = x => (x.classIds || []).some(c => /^ccap/.test(c)) || /cap/i.test(x.classLabel || '');
+    const gone = S.extras.filter(x => x.date === '2026-11-30' && isCap(x) && x.start >= '15:00').map(x => x.id);
+    if (!gone.length) return false;
+    S.extras = S.extras.filter(x => !gone.includes(x.id));
+    for (const k of Object.keys(S.occ)) if (gone.includes(k.split('@')[0])) delete S.occ[k];
+    for (const k of Object.keys(S.notes)) if (gone.includes(k.split('@')[0])) delete S.notes[k];
+    return true;
+  },
 }];

@@ -229,6 +229,12 @@
       const pins = new Set(pinList.map(s => s.id));
       const occ = {}, seance = {};
       let p = 0;
+      // La co-intervention, c'est toujours des maths : sur ces heures, on prend la prochaine séance de maths
+      // (les séances de physique-chimie attendent l'heure de cours suivante).
+      const pcSeq = new Set(st.sequences.filter(q => q.subject === 'Physique-chimie').map(q => q.id));
+      const used = new Array(list.length).fill(false);
+      const pick = mathsOnly => { for (let i = p; i < list.length; i++) if (!used[i] && !(mathsOnly && pcSeq.has(list[i].sequenceId))) return i; return -1; };
+      const consume = i => { used[i] = true; while (p < list.length && used[p]) p++; };
       const stats = { total: hours.length, done: 0, future: 0, lost: 0, unvalidated: 0, free: 0, reserved: 0, reservedFuture: 0 };
       stats.capacity = hours.filter(h => !(st.occ[h.id] && st.occ[h.id].cancelled)).length;
       stats.capacityFromToday = hours.filter(h => h.date >= t && !(st.occ[h.id] && st.occ[h.id].cancelled)).length;
@@ -254,7 +260,7 @@
           else if (past) stats.unvalidated++; else stats.future++;
           continue;
         }
-        const s = list[p];
+        const i = pick(h.type === 'coint'), s = i < 0 ? null : list[i];
         if (!s) { occ[h.id] = { free: true, classId: c.id, past }; if (!past) stats.free++; continue; }
         const info = (seance[s.id] ||= { occ: [], started: false, status: null, date: null, start: null });
         const o = { seanceId: s.id, classId: c.id, status: rec.status || null, cont: info.started, past };
@@ -263,21 +269,21 @@
         if (!info.firstDate) info.firstDate = h.date;
         info.date = h.date; info.start = h.start;
         switch (rec.status) {
-          case 'realisee': info.status = 'realisee'; p++; stats.done++; break;
+          case 'realisee': info.status = 'realisee'; consume(i); stats.done++; break;
           case 'non_terminee': info.status = 'non_terminee'; info.started = true; stats.done++; break;
           case 'reportee': if (!info.started) info.status = 'reportee'; stats.lost++; break;
-          case 'non_realisee': info.status = 'non_realisee'; p++; stats.lost++; break;
+          case 'non_realisee': info.status = 'non_realisee'; consume(i); stats.lost++; break;
           default:
-            p++;
+            consume(i);
             if (past) stats.unvalidated++; else stats.future++;
         }
       }
-      for (let i = p; i < list.length; i++) if (!seance[list[i].id]) seance[list[i].id] = { occ: [], unplaced: true, status: null };
+      for (let i = 0; i < list.length; i++) if (!used[i] && !seance[list[i].id]) seance[list[i].id] = { occ: [], unplaced: true, status: null };
       const all = [...list, ...pinList];
       for (const s of pinList) if (!seance[s.id]) seance[s.id] = { occ: [], unplaced: true, status: null };
       stats.seances = all.length;
       stats.seancesDone = all.filter(s => seance[s.id] && seance[s.id].status === 'realisee').length;
-      stats.unplaced = list.length - p + pinList.filter(s => seance[s.id].unplaced).length;
+      stats.unplaced = used.filter(x => !x).length + pinList.filter(s => seance[s.id].unplaced).length;
       stats.remainingSeances = all.filter(s => { const i = seance[s.id]; return !i || !i.status || i.status === 'non_terminee' || i.status === 'reportee'; }).length;
       stats.availableHours = stats.future + stats.unvalidated + stats.free + stats.reservedFuture;
       stats.margin = stats.availableHours - stats.remainingSeances;
@@ -293,7 +299,7 @@
           if (b.partialBlocked) continue;
           for (const cid of b.classIds) {
             if (classBlocked(d, cid)) continue;
-            for (const h of b.hours) if (h.counts) (hoursByClass[cid] ||= []).push({ ...h, group: b.group });
+            for (const h of b.hours) if (h.counts) (hoursByClass[cid] ||= []).push({ ...h, group: b.group, type: b.type });
           }
         }
       }
