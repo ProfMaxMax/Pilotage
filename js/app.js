@@ -8,7 +8,8 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
   const clone = o => JSON.parse(JSON.stringify(o));
-  const COLORS = ['#2f6fb0', '#c0612b', '#2e8b57', '#8a4fb5', '#b03a5b', '#3a8a8f', '#9a7b1c', '#5a6b7d'];
+  // Pas de rouge pour les classes : le rouge hachuré est réservé aux cours barrés (stage, absence)
+  const COLORS = ['#2f6fb0', '#c0612b', '#2e8b57', '#8a4fb5', '#3a8a8f', '#9a7b1c', '#5a6b7d', '#4b5fc9'];
   const DAYS = ['', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
   const EVENT_TYPES = { pfmp: 'PFMP', examen: 'Examen', formation: 'Absence / formation', pedago: 'Journée pédagogique', sanscours: 'Journée sans cours', autre: 'Autre' };
   const evWhen = ev => `${ev.startTime ? ` ${hm(ev.startTime)}–${hm(ev.endTime)}` : ''}${ev.keepCoint ? ' (co-int. maintenue)' : ''}${ev.makeUp ? ' (à rattraper)' : ''}`;

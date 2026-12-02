@@ -756,4 +756,15 @@ window.PATCHES = [{
     S.events.push({ id: 'tb2e-stage-dec', type: 'pfmp', label: 'Stage 2TB2E', start: '2026-11-30', end: '2026-12-18', classIds: [], slotIds: [sl.id], noClass: true, startTime: '', endTime: '' });
     return true;
   },
+}, {
+  id: '2026-12-02-q',
+  label: 'Lundi 30 nov. : pas de cours métalliers (1MV PC puis 1MV maths à ces heures)',
+  apply(S) {
+    const gone = S.extras.filter(x => x.date === '2026-11-30' && x.classIds.length === 1 && x.classIds[0] === 'ccap1m').map(x => x.id);
+    if (!gone.length) return false;
+    S.extras = S.extras.filter(x => !gone.includes(x.id));
+    for (const k of Object.keys(S.occ)) if (gone.includes(k.split('@')[0])) delete S.occ[k];
+    for (const k of Object.keys(S.notes)) if (gone.includes(k.split('@')[0])) delete S.notes[k];
+    return true;
+  },
 }];
